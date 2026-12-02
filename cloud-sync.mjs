@@ -117,6 +117,7 @@ const message=s=>{status.textContent=s;applyButton.hidden=!(pending&&['initial',
 const canonical=x=>x===undefined?'~undefined':Array.isArray(x)?'['+x.map(canonical).join(',')+']':x!==null&&typeof x==='object'?'{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical(x[k])).join(',')+'}':JSON.stringify(x);
 const same=(a,b)=>canonical(a)===canonical(b);
 let retryAfter = 0;
+let lastCheckedLocal=null;
 function showError(e){
  if(e?.code === 'resource-exhausted') retryAfter = Date.now() + 60 * 60 * 1000;
 message('同期停止・端末保存は継続：'+(e?.code==='resource-exhausted'?'無料枠または通信上限に達した可能性があります。':(e?.message||String(e))));}
@@ -205,6 +206,7 @@ async function sync(manual=false){
    return {type:'done',revision,value:local};
  });
  if(e!==epoch)return;
+ lastCheckedLocal=local;
  retryAfter=0;
  if(result.type==='done'){
    pending=null;
@@ -274,7 +276,7 @@ async function logout(){
  if(busy)throw Error('同期処理中です。');
  if(!user)return;
  if(!confirm('同期を停止します。端末内の学習データは保持されます。'))return;
- await idb(key()+':active',false,true);active=false;epoch++;pending=null;await sdk.signOut(auth);user=null;loginFields(false);message('ログアウト済み。端末保存を継続します。');
+ await idb(key()+':active',false,true);active=false;epoch++;pending=null;lastCheckedLocal=null;await sdk.signOut(auth);user=null;loginFields(false);message('ログアウト済み。端末保存を継続します。');
 }
 // A fresh launch or a quiet non-study screen is a safe point for a reload.
 // Do not interrupt an open question, recording, draft, file chooser or input.
@@ -318,8 +320,24 @@ function auto(force=false){
 }
 window.addEventListener('online',()=>{if(!user)restoreConnection();else auto();});
 window.addEventListener('offline',()=>{if(active)message('オフライン：端末保存を継続。接続後に自動同期します。');});
-window.addEventListener('focus',()=>auto(true));
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')auto(true);});
+// Send changed records promptly, without extra Firestore reads for unchanged data.
+function sendDirty(force=false){
+ if(!active||!user||busy||window.__learningSyncReloading||!navigator.onLine||Date.now()<retryAfter)return;
+ if(pending&&pending.type!=='apply')return;
+ if(!force&&(document.visibilityState!=='visible'||Date.now()-lastInteraction<1800||Date.now()-lastRun<8000))return;
+ try{
+   if(lastCheckedLocal!==null&&same(readLocal(),lastCheckedLocal))return;
+   lastRun=0;
+   sync(false).catch(showError);
+ }catch(e){showError(e);}
+}
+function resumeSync(){
+ if(active&&!busy&&Date.now()-lastRun>=5000)lastRun=0;
+ auto(true);
+}
+window.addEventListener('focus',resumeSync);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')resumeSync();else sendDirty(true);});
+setInterval(()=>sendDirty(),10000);
 setInterval(()=>auto(),45000);
 // No network requests for this timer unless a deferred update reaches a safe point.
 setInterval(()=>{if(pending?.type==='apply'&&canAutoApply())auto(true);},2500);
