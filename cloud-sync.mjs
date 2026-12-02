@@ -46,7 +46,65 @@ const restoreInput=add('input');restoreInput.type='file';restoreInput.accept='.j
 button('選択したバックアップを復元',restoreBackup);
 const logoutButton=button('同期停止・ログアウト',logout);
 const consoleLink=add('a','Firebase Consoleで容量を確認');consoleLink.href='https://console.firebase.google.com/';consoleLink.target='_blank';consoleLink.rel='noopener noreferrer';
-document.body.append(root);
+// Mount sync UI in stable, padded layout slots; do not put it in a rerendered view.
+root.id='learning-sync-panel';
+root.style.cssText += ';box-sizing:border-box;width:100%;max-width:none;margin:0 0 16px;padding:14px;background:var(--surface,var(--paper,transparent));border-color:var(--border,var(--line,currentColor));overflow-wrap:anywhere';
+summary.style.cssText='cursor:pointer;min-height:44px;display:list-item;padding:10px 0;font-weight:750;line-height:1.5;box-sizing:border-box';
+panel.style.minWidth='0';
+for(const el of panel.querySelectorAll('button,input')){
+ el.style.cssText += ';box-sizing:border-box;min-height:44px;width:100%;min-width:0;max-width:100%;font:inherit;font-size:16px;white-space:normal;padding:10px 12px;border-radius:10px;border:1px solid var(--border,var(--line,currentColor));background:var(--surface,var(--paper,transparent));color:inherit';
+}
+syncButton.style.fontWeight='750';
+syncButton.style.background='var(--accent,var(--blue,currentColor))';
+syncButton.style.color='var(--on,var(--sync-on,#102246))';
+const layoutByScope={
+ uscpa:{anchor:'.layout > #app',nav:'#nav',active:'[data-nav="progress"][aria-current="page"]',padding:'.layout'},
+ english:{anchor:'.shell > #app',nav:'.nav',active:'[data-page="settings"].active',padding:'.shell'},
+ fluency:{anchor:'main > #view',nav:'main > nav',active:'[data-v="tools"][aria-current="true"]',padding:'main'},
+ theory:{anchor:'#main',nav:'#nav',active:'[data-tab="settings"].active',padding:'#main'}
+};
+const layout=layoutByScope[adapter.scope];
+const anchor=layout&&document.querySelector(layout.anchor);
+const nav=layout&&document.querySelector(layout.nav);
+const style=document.createElement('style');
+style.textContent='#learning-sync-panel[hidden],#learning-sync-panel [hidden]{display:none!important} #learning-sync-panel :is(button,input,summary){touch-action:manipulation;scroll-margin-bottom:16px} #learning-sync-panel button:focus-visible,#learning-sync-panel summary:focus-visible{outline:2px solid currentColor;outline-offset:2px}';
+if(anchor&&nav){
+ if(adapter.scope==='theory'){
+  root.style.width='calc(100% - 32px)';
+  root.style.maxWidth='818px';
+  root.style.margin='20px auto 0';
+ }
+ if(adapter.scope==='uscpa'){
+  syncButton.style.background='var(--blue)';
+  syncButton.style.color='var(--surface)';
+ }
+ if(adapter.scope==='english'){
+  syncButton.style.background='var(--accent,#a2e5db)';
+  syncButton.style.color='#102a31';
+ }
+ if(adapter.scope==='theory'){
+  syncButton.style.background='var(--soft)';
+  syncButton.style.color='var(--ink)';
+ }
+ style.textContent+=' @media(max-width:900px){'+layout.padding+'{padding-bottom:calc(140px + env(safe-area-inset-bottom, 0px))}html{scroll-padding-bottom:calc(140px + env(safe-area-inset-bottom, 0px))}}';
+ anchor.before(root);
+ root.open=true;
+ let wasVisible;
+ const updateVisibility=()=>{
+  const visible=!!nav.querySelector(layout.active);
+  root.hidden=!visible;
+  if(visible&&wasVisible===false)window.scrollTo(0,0);
+  wasVisible=visible;
+ };
+ updateVisibility();
+ new MutationObserver(updateVisibility).observe(nav,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-current','class']});
+}else{
+ root.style.maxWidth='720px';
+ root.style.margin='16px auto calc(140px + env(safe-area-inset-bottom, 0px))';
+ root.style.width='calc(100% - 32px)';
+ document.body.append(root);
+}
+document.head.append(style);
 function loginFields(signedIn){ for(const el of [email,password,connect])el.hidden=signedIn; logoutButton.hidden=!signedIn; }
 loginFields(false);
 let sdk,auth,firestore,user,active=false,busy=false,pending=null,lastRun=0,config,namespace,epoch=0;
