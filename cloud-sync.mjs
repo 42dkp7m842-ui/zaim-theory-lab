@@ -1,16 +1,40 @@
 import {mergeLearning} from './sync-merge.mjs';
-/* Development preview. Never sends data before explicit activation. */
+const firebaseConfig = {
+ apiKey: 'AIzaSyAEsP_gIHzvL_IlalGgobI6PrMS-DHB__g',
+ authDomain: 'learning-lab-sync.firebaseapp.com',
+ projectId: 'learning-lab-sync',
+ appId: '1:540438162675:web:46781e2b6226ddcde7db86'
+};
+const ownerUid='mSfrjoVothZeXox5dvUahlMR5Q42';
+const syncLimit=3*1024*1024;
+export function capacityWarning(bytes,limit){
+ if(bytes>=limit*.9)return '90％以上';
+ if(bytes>=limit*.7)return '70％以上';
+ return '';
+}
 const adapters = window.LearningSyncAdapter;
 if(adapters) start(adapters);
 function start(adapter){
 const root = document.createElement('details');
 root.style.cssText='margin:16px auto;padding:12px;max-width:720px;border:1px solid currentColor;border-radius:12px;position:relative';
-const summary = document.createElement('summary');summary.textContent='Cloud Sync（開発版）';root.append(summary);
+const summary = document.createElement('summary');summary.textContent='端末間の同期・バックアップ';root.append(summary);
 const panel = document.createElement('div');panel.style.cssText='display:grid;gap:8px;margin-top:12px';root.append(panel);
 const add=(tag,text)=>{const el=document.createElement(tag);el.textContent=text||'';panel.append(el);return el;};
 const status=add('p','未接続：端末内保存を継続しています。');
 const usage=add('small','使用量は同期データの概算。正確な無料枠はFirebase Consoleで確認してください。');
-const configInput=add('textarea');configInput.placeholder='Firebase Web設定のJSON（apiKey, authDomain, projectId, appId）';configInput.rows=4;
+const projectUsage=add('small');
+let lastUsageCheck=0;
+async function refreshUsage(){
+ if(!user||Date.now()-lastUsageCheck<3600000)return;
+ lastUsageCheck=Date.now();
+ const summaries=await Promise.all(['uscpa','english','fluency','theory'].map(scope=>
+   sdk.getDocFromServer(sdk.doc(firestore,'users',user.uid,'learningApps',scope))));
+ const used=summaries.reduce((sum,doc)=>sum+(doc.exists()?doc.data().bytes:0),0);
+ const limit=1024**3;
+ const warn=capacityWarning(used,limit);
+ projectUsage.textContent='4アプリの同期本文の合計 '+(used/1024/1024).toFixed(2)+' MiB / 無料保存枠 1 GiB（概算。インデックス等を除く）'+(warn?'。容量警告：'+warn:'');
+ if(warn)root.open=true;
+}
 const email=add('input');email.type='email';email.placeholder='メールアドレス';email.autocomplete='username';
 const password=add('input');password.type='password';password.placeholder='パスワード';password.autocomplete='current-password';
 const button=(label,fn)=>{const b=add('button',label);b.type='button';b.addEventListener('click',()=>Promise.resolve().then(fn).catch(showError));return b;};
@@ -23,6 +47,8 @@ button('選択したバックアップを復元',restoreBackup);
 const logoutButton=button('同期停止・ログアウト',logout);
 const consoleLink=add('a','Firebase Consoleで容量を確認');consoleLink.href='https://console.firebase.google.com/';consoleLink.target='_blank';consoleLink.rel='noopener noreferrer';
 document.body.append(root);
+function loginFields(signedIn){ for(const el of [email,password,connect])el.hidden=signedIn; logoutButton.hidden=!signedIn; }
+loginFields(false);
 let sdk,auth,firestore,user,active=false,busy=false,pending=null,lastRun=0,config,namespace,epoch=0;
 const enc=new TextEncoder();
 const bytes=x=>enc.encode(JSON.stringify(x)).length;
@@ -50,22 +76,26 @@ async function initFirebase(c){
 }
 async function login(){
  if(user)throw Error('別のアカウントを利用する前にログアウトしてください。');
- const raw=JSON.parse(configInput.value.trim());const c=Object.fromEntries(['apiKey','authDomain','projectId','appId','messagingSenderId','storageBucket','measurementId'].filter(k=>typeof raw[k]==='string').map(k=>[k,raw[k]]));await initFirebase(c);
+ const c=firebaseConfig;await initFirebase(c);
+ await sdk.setPersistence(auth,sdk.browserLocalPersistence);
  if(!email.value||!password.value)throw Error('メールアドレスとパスワードを入力してください。');
  const credential=await sdk.signInWithEmailAndPassword(auth,email.value,password.value);password.value='';
- user=credential.user;namespace=config.projectId+':'+user.uid;epoch++;active=false;
+ if(credential.user.uid!==ownerUid){await sdk.signOut(auth);throw Error('このアカウントでは同期を利用できません。');}
+ loginFields(true);user=credential.user;namespace=config.projectId+':'+user.uid;epoch++;active=false;
  await idb('firebase-public-config',c,true);
  message('ログイン済み。初回はiPhone側のバックアップを保存してから同期を開始してください。');
 }
 async function restoreConnection(){
- try{const c=await idb('firebase-public-config');if(!c)return;configInput.value=JSON.stringify(c,null,2);if(!navigator.onLine)return;await initFirebase(c);if(auth.currentUser){user=auth.currentUser;namespace=config.projectId+':'+user.uid;active=!!(await idb(key()+':active'));message(active?'接続済み：端末内保存を優先します。':'ログイン済み：同期開始待ち');if(active)sync(false).catch(showError);}}catch(e){showError(e);}
+ try{const c=await idb('firebase-public-config');if(c?.projectId!==firebaseConfig.projectId)return;if(!navigator.onLine)return;await initFirebase(firebaseConfig);if(auth.currentUser?.uid===ownerUid){loginFields(true);user=auth.currentUser;namespace=config.projectId+':'+user.uid;active=!!(await idb(key()+':active'));message(active?'接続済み：端末内保存を優先します。':'ログイン済み：同期開始待ち');if(active)sync(false).catch(showError);}}catch(e){showError(e);}
 }
 function readLocal(){
  const data=adapter.read();
  if(!data||typeof data!=='object'||Array.isArray(data))throw Error('端末データを読み取れません。');
  const size=bytes(data);
  usage.textContent='このアプリの同期対象：約 '+(size/1024).toFixed(1)+' KiB（全体のDB容量・インデックスは含まない）';
- if(size>3*1024*1024)throw Error('安全上の1回の同期容量上限（3MiB）を超えました。端末バックアップを保存してください。');
+ const warning=capacityWarning(size,syncLimit);
+ if(warning)usage.textContent+='。このアプリの転送上限3 MiBの'+warning+'を使用しています。';
+ if(size>syncLimit)throw Error('安全上の1回の同期容量上限（3MiB）を超えました。端末バックアップを保存してください。');
  return JSON.parse(JSON.stringify(data));
 }
 async function sync(manual=false){
@@ -117,6 +147,7 @@ async function sync(manual=false){
  if(result.type==='done'){
    await idb(k+':baseline',{revision:result.revision,value:result.value},true);
    await idb(k+':active',true,true);active=true;
+   refreshUsage().catch(()=>{projectUsage.textContent='プロジェクト容量を取得できませんでした。';});
    message(same(readLocal(),result.value)?'同期済み '+new Date().toLocaleString('ja-JP'):'同期中に端末データが変更されました。次回同期で送信します。');
  }else{
    pending=result;
@@ -156,7 +187,7 @@ async function applyPending(automatic=false){
  if(!same(readLocal(),p.local))throw Error('取り込み前に端末データが変化しました。');
  if(automatic&&interacted){await idb(k+':active',true,true);root.open=true;message('端末で操作中です。区切りのよい時にクラウドの変更を取り込めます。');return;}
  window.__learningSyncReloading=true;
- try{adapter.apply(target);await idb(k+':baseline',{revision:p.revision,value:p.remote},true);await idb(k+':active',true,true);}catch(err){try{adapter.restore(raw);await idb(k+':baseline',prior??null,true);}catch{}window.__learningSyncReloading=false;throw err;}
+ try{await adapter.apply(target);await idb(k+':baseline',{revision:p.revision,value:p.remote},true);await idb(k+':active',true,true);}catch(err){try{await adapter.restore(raw);await idb(k+':baseline',prior??null,true);}catch{}window.__learningSyncReloading=false;throw err;}
  location.reload();
  }catch(err){active=false;await idb(k+':active',false,true).catch(()=>{});throw err;}finally{busy=false;}
 }
@@ -165,13 +196,13 @@ async function restoreBackup(){
  const file=restoreInput.files?.[0];if(!file)throw Error('バックアップファイルを選択してください。');
  const raw=JSON.parse(await file.text());if(raw.format!=='learning-sync-local-backup-v1'||raw.scope!==adapter.scope||!raw.entries)throw Error('別アプリまたは不正なバックアップです。');
  if(!confirm('現在の端末データを保護用バックアップに保存し、同期を停止して復元しますか？'))return;
- const current=adapter.backup();busy=true;try{await idb('manual-restore:'+adapter.scope+':'+Date.now(),current,true);if(user)await idb(key()+':active',false,true);active=false;if(JSON.stringify(adapter.backup())!==JSON.stringify(current))throw Error('端末データが変わりました。復元を中止しました。');window.__learningSyncReloading=true;adapter.restore(raw.entries);location.reload();}catch(e){window.__learningSyncReloading=false;throw e;}finally{busy=false;}
+ const current=adapter.backup();busy=true;try{await idb('manual-restore:'+adapter.scope+':'+Date.now(),current,true);const restoredKey=firebaseConfig.projectId+':'+ownerUid+':'+adapter.scope;await idb(restoredKey+':active',false,true);await idb(restoredKey+':baseline',null,true);pending=null;active=false;if(JSON.stringify(adapter.backup())!==JSON.stringify(current))throw Error('端末データが変わりました。復元を中止しました。');window.__learningSyncReloading=true;await adapter.restore(raw.entries);location.reload();}catch(e){window.__learningSyncReloading=false;throw e;}finally{busy=false;}
 }
 async function logout(){
  if(busy)throw Error('同期処理中です。');
  if(!user)return;
  if(!confirm('同期を停止します。端末内の学習データは保持されます。'))return;
- await idb(key()+':active',false,true);active=false;epoch++;pending=null;await sdk.signOut(auth);user=null;message('ログアウト済み。端末保存を継続します。');
+ await idb(key()+':active',false,true);active=false;epoch++;pending=null;await sdk.signOut(auth);user=null;loginFields(false);message('ログアウト済み。端末保存を継続します。');
 }
 // A reload is safe on launch. Once a learner starts typing or studying,
  // let them choose when to refresh so an unsaved answer survives.
