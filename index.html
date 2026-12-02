@@ -74,17 +74,15 @@ function syncTheoryProject(s){
  const records=Object.fromEntries(Object.entries(s.records||{}).filter(([id])=>ids.has(id)).map(([id,r])=>[id,Object.fromEntries(['reviews','streak','lapses','interval','lastGrade','due','lastDate'].filter(k=>k in r).map(k=>[k,r[k]]))]));
  const favorites=Object.fromEntries(Object.entries(s.favorites||{}).filter(([id,v])=>ids.has(id)&&typeof v==='boolean'));
  const logs=(s.logs||[]).filter(l=>ids.has(l.id)).map(l=>Object.fromEntries(['id','date','grade','wasNew','time','mode'].filter(k=>k in l).map(k=>[k,l[k]])));
- const settings=Object.fromEntries(['newCount','reviewCount','theme','mode','exam'].map(k=>[k,s.settings[k]]));
- return {deckIds:[...ids].sort(),records,favorites,logs,settings};
+ return {deckIds:[...ids].sort(),records,favorites,logs};
 }
 function syncTheoryValidate(v){
- if(!syncTheoryObject(v)||Object.keys(v).some(k=>!['deckIds','records','favorites','logs','settings'].includes(k))||!validDeck(deck)||!Array.isArray(v.deckIds)||JSON.stringify(v.deckIds)!==JSON.stringify(all().map(c=>c.id).sort()))return false;
+ if(!syncTheoryObject(v)||Object.keys(v).some(k=>!['deckIds','records','favorites','logs'].includes(k))||!validDeck(deck)||!Array.isArray(v.deckIds)||JSON.stringify(v.deckIds)!==JSON.stringify(all().map(c=>c.id).sort()))return false;
  const ids=new Set(v.deckIds), recKeys=['reviews','streak','lapses','interval','lastGrade','due','lastDate'];
  return syncTheoryObject(v.records)&&Object.entries(v.records).every(([id,r])=>ids.has(id)&&syncTheoryObject(r)&&Object.keys(r).every(k=>recKeys.includes(k))&&['reviews','streak','lapses','interval','lastGrade'].every(k=>syncTheoryNumber(r[k]))&&r.lastGrade<=3&&syncTheoryDate(r.due)&&syncTheoryDate(r.lastDate))&&
  syncTheoryObject(v.favorites)&&Object.entries(v.favorites).every(([id,b])=>ids.has(id)&&typeof b==='boolean')&&
- Array.isArray(v.logs)&&v.logs.every(l=>syncTheoryObject(l)&&Object.keys(l).every(k=>['id','date','grade','wasNew','time','mode'].includes(k))&&ids.has(l.id)&&syncTheoryDate(l.date)&&syncTheoryNumber(l.grade)&&l.grade<=3&&typeof l.wasNew==='boolean'&&syncTheoryNumber(l.time)&&syncTheoryModes.includes(l.mode))&&
- syncTheoryObject(v.settings)&&Object.keys(v.settings).every(k=>['newCount','reviewCount','theme','mode','exam'].includes(k))&&syncTheoryNumber(v.settings.newCount)&&syncTheoryNumber(v.settings.reviewCount)&&['system','light','dark'].includes(v.settings.theme)&&syncTheoryModes.includes(v.settings.mode)&&syncTheoryDate(v.settings.exam);
+ Array.isArray(v.logs)&&v.logs.every(l=>syncTheoryObject(l)&&Object.keys(l).every(k=>['id','date','grade','wasNew','time','mode'].includes(k))&&ids.has(l.id)&&syncTheoryDate(l.date)&&syncTheoryNumber(l.grade)&&l.grade<=3&&typeof l.wasNew==='boolean'&&syncTheoryNumber(l.time)&&syncTheoryModes.includes(l.mode));
 }
-window.LearningSyncAdapter=window.makeLearningSyncAdapter('theory',KEY,()=>state,[],syncTheoryValidate,{project:syncTheoryProject,merge:(local,remote)=>({...local,records:remote.records,favorites:remote.favorites,logs:remote.logs,settings:{...local.settings,...remote.settings},session:local.session?{...local.session,last:null}:null})});
+window.LearningSyncAdapter=window.makeLearningSyncAdapter('theory',KEY,()=>state,[],syncTheoryValidate,{project:syncTheoryProject,merge:(local,remote)=>({...local,records:{...Object.fromEntries(Object.entries(local.records||{}).filter(([id])=>!remote.deckIds.includes(id))),...remote.records},favorites:{...Object.fromEntries(Object.entries(local.favorites||{}).filter(([id])=>!remote.deckIds.includes(id))),...remote.favorites},logs:[...(local.logs||[]).filter(log=>!remote.deckIds.includes(log.id)),...remote.logs],session:local.session?{...local.session,last:null}:null})});
 import('./cloud-sync.mjs').catch(e=>console.warn('Cloud Sync preview unavailable',e));
 </script></body></html>
