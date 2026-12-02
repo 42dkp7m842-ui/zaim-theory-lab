@@ -29,7 +29,10 @@ const bytes=x=>enc.encode(JSON.stringify(x)).length;
 const message=s=>{status.textContent=s;};
 const canonical=x=>x===undefined?'~undefined':Array.isArray(x)?'['+x.map(canonical).join(',')+']':x!==null&&typeof x==='object'?'{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical(x[k])).join(',')+'}':JSON.stringify(x);
 const same=(a,b)=>canonical(a)===canonical(b);
-function showError(e){message('同期停止・端末保存は継続：'+(e?.code==='resource-exhausted'?'無料枠または通信上限に達した可能性があります。':(e?.message||String(e))));}
+let retryAfter = 0;
+function showError(e){
+ if(e?.code === 'resource-exhausted') retryAfter = Date.now() + 60 * 60 * 1000;
+message('同期停止・端末保存は継続：'+(e?.code==='resource-exhausted'?'無料枠または通信上限に達した可能性があります。':(e?.message||String(e))));}
 function openDB(){return new Promise((resolve,reject)=>{const req=indexedDB.open('learning-sync-preview-v1',1);req.onupgradeneeded=()=>req.result.createObjectStore('private');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
 async function idb(key,value,write=false){const db=await openDB();try{return await new Promise((resolve,reject)=>{const tx=db.transaction('private',write?'readwrite':'readonly');const st=tx.objectStore('private');const req=write?st.put(value,key):st.get(key);let result;req.onsuccess=()=>{result=req.result;};tx.oncomplete=()=>resolve(result);tx.onabort=tx.onerror=()=>reject(tx.error||req.error);});}finally{db.close();}}
 const key=()=>namespace+':'+adapter.scope;
@@ -67,7 +70,7 @@ function readLocal(){
 }
 async function sync(manual=false){
  if(busy||pending||!user||!navigator.onLine)return;
- if(!manual&&!active)return;
+ if(!manual&&(!active||Date.now()<retryAfter))return;
  if(!manual&&Date.now()-lastRun<30000)return;
  if(auth.currentUser?.uid!==user.uid)throw Error('ログイン状態が変わりました。');
  busy=true;lastRun=Date.now();const e=epoch, k=key(), uid=user.uid;
@@ -76,6 +79,7 @@ async function sync(manual=false){
  const base=await idb(k+':baseline');
  const meta=sdk.doc(firestore,'users',uid,'learningApps',adapter.scope);
  const part=i=>sdk.doc(firestore,'users',uid,'learningApps',adapter.scope,'chunks',String(i));
+ const autoApply = !interacted;
  const result=await sdk.runTransaction(firestore,async tx=>{
    const header=await tx.get(meta);
    let remote=null, oldParts=[], rev=null;
@@ -109,12 +113,18 @@ async function sync(manual=false){
    return {type:'done',revision,value:local};
  });
  if(e!==epoch)return;
+ retryAfter=0;
  if(result.type==='done'){
    await idb(k+':baseline',{revision:result.revision,value:result.value},true);
    await idb(k+':active',true,true);active=true;
    message(same(readLocal(),result.value)?'同期済み '+new Date().toLocaleString('ja-JP'):'同期中に端末データが変更されました。次回同期で送信します。');
  }else{
-   pending=result;root.open=true;
+   pending=result;
+   if(result.type==='apply'&&active&&autoApply&&!interacted&&!document.querySelector('dialog[open]')){
+     busy=false;
+     return await applyPending(true);
+   }
+   root.open=true;
    if(result.type==='conflict')message('同時変更を検出。双方を保持し同期を停止：'+result.conflicts.slice(0,6).join(', ')+'。バックアップを保存し、手動で確認してください。');
    else message(result.type==='initial'?'別端末のデータがあります。バックアップ後に取り込むか確認してください。':'クラウドからの更新があります。取り込みで反映します。');
  }
@@ -127,11 +137,11 @@ async function downloadBackup(){
  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=adapter.scope+'-local-backup-'+new Date().toISOString().slice(0,10)+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);
  message('バックアップのダウンロードを開始しました。ファイルの保存を確認してください。');
 }
-async function applyPending(){
+async function applyPending(automatic=false){
  if(!pending||!user||busy)return;
  if(pending.type==='conflict'){message('競合の自動解決は行いません。両方のデータを含むバックアップを保存してください。');return;}
  const p=pending;if(!same(readLocal(),p.local)){pending=null;message('端末データが変わりました。再度同期してください。');return;}
- if(!confirm(p.type==='initial'?'初回取り込みでは端末の同期対象をクラウドのデータに置き換えます。iPhoneの登録済みデータがクラウド側にあることを必ず確認してください。端末の旧データは保護用バックアップに保存します。続行しますか？':'端末データをバックアップしてクラウドの変更を取り込みます。学習画面を再読み込みします。続行しますか？'))return;
+ if(!automatic&&!confirm(p.type==='initial'?'初回取り込みでは端末の同期対象をクラウドのデータに置き換えます。iPhoneの登録済みデータがクラウド側にあることを必ず確認してください。端末の旧データは保護用バックアップに保存します。続行しますか？':'端末データをバックアップしてクラウドの変更を取り込みます。学習画面を再読み込みします。続行しますか？'))return;
  busy=true;const k=key();
  try{
  const raw=adapter.backup();
@@ -144,6 +154,7 @@ async function applyPending(){
  // Pause auto sync while two separate storage systems are updated.
  await idb(k+':active',false,true);
  if(!same(readLocal(),p.local))throw Error('取り込み前に端末データが変化しました。');
+ if(automatic&&interacted){await idb(k+':active',true,true);root.open=true;message('端末で操作中です。区切りのよい時にクラウドの変更を取り込めます。');return;}
  window.__learningSyncReloading=true;
  try{adapter.apply(target);await idb(k+':baseline',{revision:p.revision,value:p.remote},true);await idb(k+':active',true,true);}catch(err){try{adapter.restore(raw);await idb(k+':baseline',prior??null,true);}catch{}window.__learningSyncReloading=false;throw err;}
  location.reload();
@@ -162,7 +173,13 @@ async function logout(){
  if(!confirm('同期を停止します。端末内の学習データは保持されます。'))return;
  await idb(key()+':active',false,true);active=false;epoch++;pending=null;await sdk.signOut(auth);user=null;message('ログアウト済み。端末保存を継続します。');
 }
-const auto=()=>{if(document.visibilityState==='visible'&&active&&!busy&&!pending)sync(false).catch(showError);};
+// A reload is safe on launch. Once a learner starts typing or studying,
+ // let them choose when to refresh so an unsaved answer survives.
+ let interacted=false;
+ for(const event of ['pointerdown','keydown','input','compositionstart']){
+   window.addEventListener(event,()=>{interacted=true;},{capture:true,once:true});
+ }
+ const auto=()=>{if(document.visibilityState==='visible'&&active&&!busy&&!pending)sync(false).catch(showError);};
 window.addEventListener('online',()=>{if(!user)restoreConnection();else auto();});
 window.addEventListener('focus',auto);
 document.addEventListener('visibilitychange',auto);
