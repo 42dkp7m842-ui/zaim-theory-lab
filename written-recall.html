@@ -32,4 +32,5 @@ let cards=[],current=null,last=null;const state=read('zaim-theory-lab-state-v1')
  paint(localStorage.getItem(key)||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'));
  button.onclick=()=>{const theme=document.documentElement.style.colorScheme==='dark'?'light':'dark';paint(theme);localStorage.setItem(key,theme)};
 })();
-</script><script src="./written-recall.js"></script></body></html>
+</script><script src="./written-recall.js"></script><script defer src="return-nav.js"></script>
+</body></html>
