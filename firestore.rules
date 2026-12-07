@@ -2,7 +2,7 @@ rules_version = '2';
 service cloud.firestore {
  match /databases/{database}/documents {
    function owner(uid) { return request.auth != null && request.auth.uid == uid && uid == 'mSfrjoVothZeXox5dvUahlMR5Q42'; }
-   function appAllowed(app) { return app in ['uscpa','english','fluency','theory']; }
+   function appAllowed(app) { return app in ['uscpa','english','fluency','theory','study','career']; }
    match /users/{uid}/learningApps/{app} {
      allow get: if owner(uid) && appAllowed(app);
      allow create, update: if owner(uid) && appAllowed(app)
