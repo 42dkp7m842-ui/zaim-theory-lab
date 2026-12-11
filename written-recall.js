@@ -18,9 +18,29 @@
  $('rank').addEventListener('change',()=>{if(!current){stop();put('clock','');$('peer').replaceChildren();put('peer-answer','')}});
  $('duration').onchange=()=>{if(current)question()};
  window.addEventListener('recall-question',question);
+function evidenceById(logs,today){
+ const result=new Map();
+ for(const l of logs||[]){if(!l||!['recall','write'].includes(l.mode)||!Number.isInteger(l.grade)||l.grade<0||l.grade>3||!l.date||l.date>today)continue;
+ let days=result.get(l.id);if(!days)result.set(l.id,days=new Map());
+ const prev=days.get(l.date);if(!prev||(l.time||0)>=(prev.time||0))days.set(l.date,l);
+ }
+ return result;
+}
+function retentionState(record,days,today){
+ if(!record?.reviews)return 'new';
+ const recent=[...(days?.values()||[])].sort((a,b)=>b.date.localeCompare(a.date));
+ if(record.lastGrade<2||(record.lapses>=2&&record.streak<3)||(recent.length&&recent[0].grade<2))return 'weak';
+ let successful=0;for(const l of recent){if(l.grade<2)break;successful++}
+ if(record.streak>=3&&record.interval>=14&&successful>=3){
+ return !record.due||record.due<=today?'check':'solid';
+ }
+ return 'learning';
+}
+
+
  function renderLevels(){
- const records=state?.records||{};
- put('ranks',['S','A','B','C','D'].map(rank=>{const group=cards.filter(c=>c.rank===rank), learned=group.filter(c=>records[c.id]?.streak>=3&&records[c.id]?.interval>=14),due=group.filter(c=>records[c.id]?.reviews&&records[c.id].due<=today);return rank+'　定着 '+learned.length+' / '+group.length+'問'+(group.length?'（'+Math.round(100*learned.length/group.length)+'%）':'')+' ／ 復習期限 '+due.length+'問'}).join('\n'));
+ const records=state?.records||{},evidence=evidenceById(state?.logs||[],today);
+ put('ranks',['S','A','B','C','D'].map(rank=>{const group=cards.filter(c=>c.rank===rank), learned=group.filter(c=>retentionState(records[c.id],evidence.get(c.id),today)==='solid'),due=group.filter(c=>records[c.id]?.reviews&&records[c.id].due<=today);return rank+'　定着 '+learned.length+' / '+group.length+'問'+(group.length?'（'+Math.round(100*learned.length/group.length)+'%）':'')+' ／ 復習期限 '+due.length+'問'}).join('\n'));
  put('stages',[['cloze','認識・穴埋め'],['recall','想起'],['write','記述']].map(([mode,label])=>{const latest=new Map((state?.logs||[]).filter(x=>x.mode===mode).map(x=>[x.id,x.grade]));return label+'　'+(latest.size?[...latest.values()].filter(x=>x>=2).length+' / '+latest.size+'問で直近の自己評価が良好':'評価未取得')}).join('\n'));
  }
  window.addEventListener('recall-ready',renderLevels);
